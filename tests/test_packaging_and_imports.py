@@ -372,7 +372,10 @@ def test_repo_files_pass_secret_and_pii_hygiene() -> None:
     hits: list[str] = []
     files_scanned = 0
     for path in sorted(REPO_ROOT.rglob("*")):
-        if any(part in _SKIP_DIR_NAMES or part.endswith(".egg-info") for part in path.parts):
+        if any(
+            part in _SKIP_DIR_NAMES or part.startswith(".venv") or part.endswith(".egg-info")
+            for part in path.parts
+        ):
             continue
         if not path.is_file():
             continue

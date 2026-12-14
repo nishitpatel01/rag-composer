@@ -43,10 +43,10 @@ jobs:
       - name: Install dev dependencies and run full test suite
         run: |
           set -euo pipefail
-          python -m venv .venv-ci
-          .venv-ci/bin/python -m pip install --upgrade pip
-          .venv-ci/bin/python -m pip install --no-cache-dir -e ".[dev]"
-          .venv-ci/bin/pytest -q
+          python -m venv "$RUNNER_TEMP/venv-ci"
+          "$RUNNER_TEMP/venv-ci/bin/python" -m pip install --upgrade pip
+          "$RUNNER_TEMP/venv-ci/bin/python" -m pip install --no-cache-dir -e ".[dev]"
+          "$RUNNER_TEMP/venv-ci/bin/pytest" -q
 
   zero-dep-core-check:
     name: Zero-Dep Core Check (Python ${{ matrix.python-version }})
@@ -70,10 +70,10 @@ jobs:
       - name: Verify base package installs and runs with zero third-party deps
         run: |
           set -euo pipefail
-          python -m venv .venv-core
-          .venv-core/bin/python -m pip install --upgrade pip
-          .venv-core/bin/python -m pip install --no-cache-dir .
-          .venv-core/bin/python - <<'PY'
+          python -m venv "$RUNNER_TEMP/venv-core"
+          "$RUNNER_TEMP/venv-core/bin/python" -m pip install --upgrade pip
+          "$RUNNER_TEMP/venv-core/bin/python" -m pip install --no-cache-dir .
+          "$RUNNER_TEMP/venv-core/bin/python" - <<'PY'
           import importlib.metadata as md
           import sys
           import time
@@ -132,8 +132,8 @@ jobs:
           ]
           assert not loaded_after, f"Forbidden modules loaded on zero-dep imports: {loaded_after}"
           PY
-          .venv-core/bin/python -m pip install --no-cache-dir "pytest>=8.0.0" "pytest-asyncio>=0.23.0"
-          .venv-core/bin/pytest tests/test_core_*.py tests/test_tools.py tests/test_recording.py -q
+          "$RUNNER_TEMP/venv-core/bin/python" -m pip install --no-cache-dir "pytest>=8.0.0" "pytest-asyncio>=0.23.0"
+          "$RUNNER_TEMP/venv-core/bin/pytest" tests/test_core_*.py tests/test_tools.py tests/test_recording.py -q
 
   build-and-leak-gate:
     name: Build Wheel & Zero-Leak Gate
@@ -153,10 +153,10 @@ jobs:
       - name: Build distributions and inspect wheel/sdist & tracked files
         run: |
           set -euo pipefail
-          python -m venv .venv-build
-          .venv-build/bin/python -m pip install --upgrade pip build
-          .venv-build/bin/python -m build --outdir dist
-          .venv-build/bin/python - <<'PY'
+          python -m venv "$RUNNER_TEMP/venv-build"
+          "$RUNNER_TEMP/venv-build/bin/python" -m pip install --upgrade pip build
+          "$RUNNER_TEMP/venv-build/bin/python" -m build --outdir dist
+          "$RUNNER_TEMP/venv-build/bin/python" - <<'PY'
           import pathlib
           import re
           import subprocess

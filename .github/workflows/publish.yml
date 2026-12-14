@@ -46,12 +46,12 @@ jobs:
       - name: Run full test suite and build verified distributions
         run: |
           set -euo pipefail
-          python -m venv .venv-release
-          .venv-release/bin/python -m pip install --upgrade pip
-          .venv-release/bin/python -m pip install --no-cache-dir -e ".[dev]"
-          .venv-release/bin/pytest -q
-          .venv-release/bin/python -m build --outdir dist
-          .venv-release/bin/python - <<'PY'
+          python -m venv "$RUNNER_TEMP/venv-release"
+          "$RUNNER_TEMP/venv-release/bin/python" -m pip install --upgrade pip
+          "$RUNNER_TEMP/venv-release/bin/python" -m pip install --no-cache-dir -e ".[dev]"
+          "$RUNNER_TEMP/venv-release/bin/pytest" -q
+          "$RUNNER_TEMP/venv-release/bin/python" -m build --outdir dist
+          "$RUNNER_TEMP/venv-release/bin/python" - <<'PY'
           import pathlib
           import re
           import subprocess
