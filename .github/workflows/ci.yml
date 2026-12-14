@@ -1,0 +1,270 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  test:
+    name: Test (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install dev dependencies and run full test suite
+        run: |
+          set -euo pipefail
+          python -m venv .venv-ci
+          .venv-ci/bin/python -m pip install --upgrade pip
+          .venv-ci/bin/python -m pip install --no-cache-dir -e ".[dev]"
+          .venv-ci/bin/pytest -q
+
+  zero-dep-core-check:
+    name: Zero-Dep Core Check (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Verify base package installs and runs with zero third-party deps
+        run: |
+          set -euo pipefail
+          python -m venv .venv-core
+          .venv-core/bin/python -m pip install --upgrade pip
+          .venv-core/bin/python -m pip install --no-cache-dir .
+          .venv-core/bin/python - <<'PY'
+          import importlib.metadata as md
+          import sys
+          import time
+
+          forbidden = {
+              "httpx",
+              "httpcore",
+              "h2",
+              "google",
+              "google-auth",
+              "google-genai",
+              "requests",
+              "anyio",
+              "pydantic",
+              "psycopg",
+              "pymupdf",
+          }
+          installed = {d.metadata["Name"].lower() for d in md.distributions() if d.metadata["Name"]}
+          overlap = sorted(installed & forbidden)
+          assert not overlap, f"Unexpected third-party packages installed in base venv: {overlap}"
+
+          t0 = time.perf_counter()
+          import rag_composer
+          elapsed_ms = (time.perf_counter() - t0) * 1000.0
+          assert rag_composer.__version__ == "0.1.0"
+          loaded_forbidden = [
+              m for m in sys.modules
+              if any(m == pkg or m.startswith(f"{pkg}.") for pkg in ("httpx", "google", "requests", "anyio", "pydantic", "psycopg", "fitz"))
+          ]
+          assert not loaded_forbidden, f"Forbidden modules loaded on top-level import: {loaded_forbidden}"
+          print(f"Cold import rag_composer: {elapsed_ms:.2f} ms (0 third-party modules)")
+
+          from rag_composer import (
+              AclPersona,
+              AclPolicy,
+              AgentLedger,
+              PipelineSpec,
+              QuerySlots,
+              RecordingStore,
+              Redactor,
+              RunSample,
+              TcoWorkload,
+              aggregate_leaderboard,
+              battle_score,
+              estimate_enterprise_tco,
+              evaluate_expression,
+              leaderboard_from_recordings,
+              pipeline_id,
+              resolve_engine_cost_usd,
+              verify_claims,
+          )
+          assert evaluate_expression("2 + 3 * 4").value == 14
+          loaded_after = [
+              m for m in sys.modules
+              if any(m == pkg or m.startswith(f"{pkg}.") for pkg in ("httpx", "google", "requests", "anyio", "pydantic", "psycopg", "fitz"))
+          ]
+          assert not loaded_after, f"Forbidden modules loaded on zero-dep imports: {loaded_after}"
+          PY
+          .venv-core/bin/python -m pip install --no-cache-dir "pytest>=8.0.0" "pytest-asyncio>=0.23.0"
+          .venv-core/bin/pytest tests/test_core_*.py tests/test_tools.py tests/test_recording.py -q
+
+  build-and-leak-gate:
+    name: Build Wheel & Zero-Leak Gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: Build distributions and inspect wheel/sdist & tracked files
+        run: |
+          set -euo pipefail
+          python -m venv .venv-build
+          .venv-build/bin/python -m pip install --upgrade pip build
+          .venv-build/bin/python -m build --outdir dist
+          .venv-build/bin/python - <<'PY'
+          import pathlib
+          import re
+          import subprocess
+          import tarfile
+          import zipfile
+
+          max_wheel_bytes = 300 * 1024
+          hygiene_patterns: tuple[tuple[str, re.Pattern[str]], ...] = (
+              ("private_key_pem", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")),
+              ("sa_private_key_id", re.compile(r'"private_key_id"\s*:\s*"')),
+              ("sa_json_type", re.compile(r'"type"\s*:\s*"service_account"')),
+              ("adc_credentials_file", re.compile(r"application_default_" + r"credentials\.json", re.IGNORECASE)),
+              ("local_usr_local_path", re.compile(r"/usr/local/[a-z]+/[a-z]+/")),
+              ("local_home_path", re.compile(r"(?:^|[\s'\"(=])/home/[A-Za-z0-9._-]+/")),
+              ("local_users_path", re.compile(r"(?:^|[\s'\"(=])/Users/[A-Za-z0-9._-]+/")),
+              ("concrete_run_app_url", re.compile(r"https?://[A-Za-z0-9.-]+\.run\.app\b", re.IGNORECASE)),
+              ("gcp_project_number", re.compile(r"projects/[0-9]{6,}\b")),
+              ("email_address", re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")),
+          )
+          synthetic_test_project_digits = {
+              "123456789",
+              "1234567890",
+              "123456789012",
+              "987654321",
+              "999888777",
+          }
+          adc_filename_re = re.compile(r"^application_default_" + r"credentials\.json$", re.IGNORECASE)
+
+          dist_dir = pathlib.Path("dist")
+          wheels = sorted(dist_dir.glob("*.whl"))
+          sdists = sorted(dist_dir.glob("*.tar.gz"))
+          assert len(wheels) == 1, f"Expected 1 wheel, found {wheels}"
+          assert len(sdists) == 1, f"Expected 1 sdist, found {sdists}"
+
+          wheel = wheels[0]
+          sdist = sdists[0]
+          assert wheel.name.endswith("-py3-none-any.whl"), f"Unexpected wheel tag: {wheel.name}"
+          wheel_size = wheel.stat().st_size
+          assert wheel_size < max_wheel_bytes, f"Wheel too large: {wheel_size} bytes >= {max_wheel_bytes}"
+          print(f"Built wheel: {wheel.name} ({wheel_size} bytes)")
+
+          hits: list[str] = []
+
+          def is_forbidden_filename(path_str: str) -> bool:
+              name = pathlib.PurePosixPath(path_str).name
+              return (
+                  name == ".env"
+                  or (name.startswith(".env.") and name != ".env.example")
+                  or bool(adc_filename_re.match(name))
+                  or name.endswith((".pem", ".key"))
+              )
+
+          def scan_text(label: str, text: str, *, is_test_file: bool = False) -> None:
+              for rule_name, rx in hygiene_patterns:
+                  for match in rx.finditer(text):
+                      matched = match.group(0)
+                      if is_test_file and rule_name == "local_home_path" and matched.rstrip("/").rsplit("/", 1)[-1] == "example-user":
+                          continue
+                      if is_test_file and rule_name == "gcp_project_number" and matched.split("/", 1)[1] in synthetic_test_project_digits:
+                          continue
+                      hits.append(f"{label}: {rule_name}")
+                      break
+
+          with zipfile.ZipFile(wheel) as zf:
+              names = zf.namelist()
+              assert "rag_composer/py.typed" in names, "Missing rag_composer/py.typed in wheel"
+              bad_paths = [
+                  n for n in names
+                  if n.startswith("tests/")
+                  or "/tests/" in n
+                  or is_forbidden_filename(n)
+                  or "__pycache__/" in n
+                  or ".git/" in n
+              ]
+              assert not bad_paths, f"Forbidden paths in wheel: {bad_paths}"
+              for name in names:
+                  if not name.endswith("/"):
+                      scan_text(f"wheel:{name}", zf.read(name).decode("utf-8", errors="ignore"))
+
+          with tarfile.open(sdist, "r:gz") as tf:
+              for member in tf.getmembers():
+                  if member.isfile():
+                      if is_forbidden_filename(member.name):
+                          hits.append(f"sdist:{member.name}: forbidden_filename")
+                          continue
+                      extracted = tf.extractfile(member)
+                      if extracted is not None:
+                          is_test = "/tests/" in f"/{member.name}"
+                          scan_text(
+                              f"sdist:{member.name}",
+                              extracted.read().decode("utf-8", errors="ignore"),
+                              is_test_file=is_test,
+                          )
+
+          tracked = subprocess.check_output(["git", "ls-files"], text=True).splitlines()
+          for rel in tracked:
+              p = pathlib.Path(rel)
+              if is_forbidden_filename(rel):
+                  hits.append(f"repo:{rel}: forbidden_filename")
+                  continue
+              if p.is_file():
+                  is_test = rel.startswith("tests/")
+                  scan_text(
+                      f"repo:{rel}",
+                      p.read_text(encoding="utf-8", errors="ignore"),
+                      is_test_file=is_test,
+                  )
+
+          assert not hits, "Hygiene gate failed:\n" + "\n".join(hits)
+          print(f"Hygiene gate passed across {len(tracked)} tracked files, wheel, and sdist.")
+          PY

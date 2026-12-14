@@ -1,0 +1,83 @@
+"""Recording capture, redaction, JSON codec, and cached filesystem store."""
+
+from __future__ import annotations
+
+from rag_composer.recording.codec import (
+    RecordingCodecError,
+    engine_result_from_dict,
+    engine_result_to_dict,
+    eval_outcome_from_dict,
+    eval_outcome_to_dict,
+    stage_record_from_dict,
+)
+from rag_composer.recording.recorder import (
+    build_recording,
+    read_git_sha,
+    record_run,
+)
+from rag_composer.recording.redaction import (
+    MAX_REDACTION_DEPTH,
+    POSTGRES_DSN_PLACEHOLDER,
+    PROJECT_NUMBER_PLACEHOLDER,
+    RedactionError,
+    Redactor,
+    assert_redacted,
+    normalize_tokens,
+    redact_text,
+    redact_value,
+)
+from rag_composer.recording.store import (
+    DEFAULT_ACL_MARKER,
+    DEV_FIXTURES_DIRNAME,
+    PAIR_SEPARATOR,
+    RECORDING_FORMAT_VERSION,
+    Recording,
+    RecordingError,
+    RecordingInvalid,
+    RecordingNotFound,
+    RecordingRefused,
+    RecordingStore,
+    RecordingSummary,
+    clear_recording_summary_cache,
+    is_acl_recording_question_id,
+    pair_dirname,
+    validate_recording_document,
+    validate_recording_id,
+)
+
+__all__ = [
+    "DEFAULT_ACL_MARKER",
+    "DEV_FIXTURES_DIRNAME",
+    "MAX_REDACTION_DEPTH",
+    "PAIR_SEPARATOR",
+    "POSTGRES_DSN_PLACEHOLDER",
+    "PROJECT_NUMBER_PLACEHOLDER",
+    "RECORDING_FORMAT_VERSION",
+    "Recording",
+    "RecordingCodecError",
+    "RecordingError",
+    "RecordingInvalid",
+    "RecordingNotFound",
+    "RecordingRefused",
+    "RecordingStore",
+    "RecordingSummary",
+    "RedactionError",
+    "Redactor",
+    "assert_redacted",
+    "build_recording",
+    "clear_recording_summary_cache",
+    "engine_result_from_dict",
+    "engine_result_to_dict",
+    "eval_outcome_from_dict",
+    "eval_outcome_to_dict",
+    "is_acl_recording_question_id",
+    "normalize_tokens",
+    "pair_dirname",
+    "read_git_sha",
+    "record_run",
+    "redact_text",
+    "redact_value",
+    "stage_record_from_dict",
+    "validate_recording_document",
+    "validate_recording_id",
+]

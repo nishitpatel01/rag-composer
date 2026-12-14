@@ -1,0 +1,79 @@
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "rag-composer"
+version = "0.1.0"
+description = "Composable, measured, enterprise-grade RAG primitives, guardrails, evaluation, and Google Cloud clients."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.11"
+authors = [
+    { name = "The rag-composer contributors" },
+]
+keywords = ["rag", "retrieval", "vertex-ai", "google-cloud", "evaluation", "model-armor", "acl", "tco"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Typing :: Typed",
+]
+dependencies = []
+
+[project.optional-dependencies]
+gcp-rest = [
+    "httpx[http2]>=0.27.0",
+    "google-auth[requests]>=2.30.0",
+]
+vertex = [
+    "rag-composer[gcp-rest]",
+    "google-genai>=1.0.0",
+]
+bigquery = [
+    "rag-composer[vertex]",
+    "google-cloud-bigquery>=3.20.0",
+]
+pgvector = [
+    "rag-composer[vertex]",
+    "psycopg[binary]>=3.2.0",
+    "psycopg-pool>=3.2.0",
+]
+adk = [
+    "rag-composer[vertex]",
+    "google-adk>=2.12.0,<3",
+]
+pdf = [
+    "pymupdf>=1.24.0,<2",
+]
+all = [
+    "rag-composer[bigquery,pgvector,adk,pdf]",
+]
+dev = [
+    "rag-composer[gcp-rest]",
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.23.0",
+    "build>=1.2.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/rag_composer"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/src",
+    "/tests",
+    "/LICENSE",
+    "/README.md",
+    "/pyproject.toml",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
