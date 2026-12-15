@@ -19,9 +19,9 @@ Install optional extras as needed:
 | Base (core) | `pip install rag-composer` | Python 3.11+ stdlib only | `core` (models, telemetry, pricing, configs, ACLs, `PipelineSpec`, TCO), `tools` (AST calculator, claim verifier, thread-safe ledger), `recording` (redaction, codec, filesystem store), `evaluation.scoring` & `evaluation.leaderboard` |
 | `[gcp-rest]` | `pip install "rag-composer[gcp-rest]"` | `httpx[http2]`, `google-auth[requests]` | Scoped HTTP/2 `ClientRegistry`, `ModelArmorClient`, `RankingClient`, `DiscoveryEngineClient`, `VertexRagClient`, `VectorSearchV2Client`, `DocumentAILayoutClient`, `AnthropicVertexClient`, `VertexEvalClient` |
 | `[vertex]` | `pip install "rag-composer[vertex]"` | `[gcp-rest]` + `google-genai` | `GeminiJudge` and Vertex Gemini SDK integration |
-| `[bigquery]` | `pip install "rag-composer[bigquery]"` | `[vertex]` + `google-cloud-bigquery` | BigQuery vector/hybrid/GraphRAG storage integration |
-| `[pgvector]` | `pip install "rag-composer[pgvector]"` | `[vertex]` + `psycopg[binary]`, `psycopg-pool` | Cloud SQL / AlloyDB PostgreSQL `pgvector` / ScaNN integration |
-| `[adk]` | `pip install "rag-composer[adk]"` | `[vertex]` + `google-adk` | Agent Development Kit orchestration integration |
+| `[bigquery]` | `pip install "rag-composer[bigquery]"` | `[vertex]` + `google-cloud-bigquery` | `BigQueryNaiveEngine`, `BigQueryHybridEngine`, `BigQueryMultimodalEngine`, `BigQueryGraphRagEngine` (ISO GQL) |
+| `[pgvector]` | `pip install "rag-composer[pgvector]"` | `[vertex]` + `psycopg[binary]`, `psycopg-pool` | Transaction-safe `RlsConnectionPool` (`autocommit=False`, `min_size=0`, `open=False`), `CloudSQLPgvectorEngine` (`halfvec`), `AlloyDBScannEngine` |
+| `[adk]` | `pip install "rag-composer[adk]"` | `[vertex]` + `google-adk` | Pluggable `AgenticRAGEngine`, `AgentRuntime`, and closure-pinned `AgentToolRegistry` |
 | `[pdf]` | `pip install "rag-composer[pdf]"` | `pymupdf` | Local PDF text/layout extraction |
 | `[all]` | `pip install "rag-composer[all]"` | `[bigquery,pgvector,adk,pdf]` | All optional extras combined |
 
@@ -179,6 +179,50 @@ async def score_answer() -> None:
 
 
 asyncio.run(score_answer())
+```
+
+### 4. Composable, RLS-Pooled & Agentic Engines (`v0.2.0`)
+
+`rag_composer.engines` ships lazy-loaded, domain-agnostic engines (`BaseRAGEngine` subclasses) across BigQuery (`[bigquery]`), Cloud SQL `pgvector` / AlloyDB ScaNN (`[pgvector]`), Vertex AI Search / RAG Engine / Vector Search 2.0 (`[gcp-rest]`/`[vertex]`), `ComposableRAGEngine`, `ReplayRAGEngine` (zero-dep), and a pluggable Google ADK `AgenticRAGEngine` (`[adk]`):
+
+```python
+from rag_composer import (
+    AgentToolRegistry,
+    AgenticConfig,
+    AgenticRAGEngine,
+    ComposableRAGEngine,
+    PipelineSpec,
+    PostgresPoolConfig,
+    QuerySlots,
+    RetrieverRegistry,
+    RlsConnectionPool,
+)
+
+# 1. Transaction-scoped PostgreSQL RLS pool (open=False, min_size=0, autocommit=False enforced)
+pool = RlsConnectionPool(
+    PostgresPoolConfig(conninfo="postgresql://user@host/db", rls_setting_name="app.caller_groups")
+)
+
+# 2. Composable RAG engine with pluggable retriever registry & Model Armor guardrails
+retrievers = RetrieverRegistry()
+# retrievers.register("hybrid", my_hybrid_retriever)
+spec = PipelineSpec(
+    index_profile="hybrid",
+    slots=QuerySlots(
+        query_transform="none",
+        retrieval_mode="hybrid_rrf",
+        candidate_k=20,
+        top_k=5,
+        reranker="none",
+        context_order="score_order",
+        reasoning_mode="single_pass",
+    ),
+)
+engine = ComposableRAGEngine(spec=spec, retrievers=retrievers)
+
+# 3. Pluggable ADK agentic engine with closure-pinned caller ACLs
+tools = AgentToolRegistry()
+agent_engine = AgenticRAGEngine(config=AgenticConfig(project_id="your-gcp-project"), registry=tools)
 ```
 
 ## Architecture Principles

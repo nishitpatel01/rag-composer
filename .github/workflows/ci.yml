@@ -98,7 +98,7 @@ jobs:
           t0 = time.perf_counter()
           import rag_composer
           elapsed_ms = (time.perf_counter() - t0) * 1000.0
-          assert rag_composer.__version__ == "0.1.0"
+          assert rag_composer.__version__ == "0.2.0"
           loaded_forbidden = [
               m for m in sys.modules
               if any(m == pkg or m.startswith(f"{pkg}.") for pkg in ("httpx", "google", "requests", "anyio", "pydantic", "psycopg", "fitz"))
@@ -133,7 +133,7 @@ jobs:
           assert not loaded_after, f"Forbidden modules loaded on zero-dep imports: {loaded_after}"
           PY
           "$RUNNER_TEMP/venv-core/bin/python" -m pip install --no-cache-dir "pytest>=8.0.0" "pytest-asyncio>=0.23.0"
-          "$RUNNER_TEMP/venv-core/bin/pytest" tests/test_core_*.py tests/test_tools.py tests/test_recording.py -q
+          "$RUNNER_TEMP/venv-core/bin/pytest" tests/test_core_*.py tests/test_tools.py tests/test_recording.py tests/test_engines_base.py tests/test_engines_bigquery.py tests/test_engines_postgres.py tests/test_engines_adk.py -q
 
   build-and-leak-gate:
     name: Build Wheel & Zero-Leak Gate
@@ -163,7 +163,7 @@ jobs:
           import tarfile
           import zipfile
 
-          max_wheel_bytes = 300 * 1024
+          max_wheel_bytes = 400 * 1024
           hygiene_patterns: tuple[tuple[str, re.Pattern[str]], ...] = (
               ("private_key_pem", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")),
               ("sa_private_key_id", re.compile(r'"private_key_id"\s*:\s*"')),

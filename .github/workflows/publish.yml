@@ -58,7 +58,7 @@ jobs:
           import tarfile
           import zipfile
 
-          max_wheel_bytes = 300 * 1024
+          max_wheel_bytes = 400 * 1024
           hygiene_patterns: tuple[tuple[str, re.Pattern[str]], ...] = (
               ("private_key_pem", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")),
               ("sa_private_key_id", re.compile(r'"private_key_id"\s*:\s*"')),

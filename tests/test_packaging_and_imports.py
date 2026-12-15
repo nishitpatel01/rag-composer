@@ -109,7 +109,7 @@ def test_fresh_subprocess_import_is_lazy_fast_and_zero_third_party() -> None:
         timeout=30,
     )
     payload = json.loads(proc.stdout.strip())
-    assert payload["version"] == "0.1.0"
+    assert payload["version"] == "0.2.0"
     assert payload["elapsed_ms"] < 150.0, f"Cold import too slow: {payload['elapsed_ms']:.2f} ms"
 
     loaded_forbidden = [
@@ -285,7 +285,7 @@ def test_every_name_in_all_resolves_and_dir_and_unknown_attr() -> None:
     assert getattr(rag_composer, "AclPolicy") is rag_composer.AclPolicy
 
     # Submodule lazy access
-    for submod in ("core", "tools", "recording", "clients", "evaluation"):
+    for submod in ("core", "tools", "recording", "clients", "evaluation", "engines"):
         assert getattr(rag_composer, submod) is not None
 
     # __dir__ includes every public export
@@ -300,7 +300,7 @@ def test_every_name_in_all_resolves_and_dir_and_unknown_attr() -> None:
 
 
 def test_build_wheel_and_sdist_hygiene(tmp_path: Path) -> None:
-    """`python -m build --no-isolation` must produce a clean, typed, <250 KiB wheel and clean archives."""
+    """`python -m build --no-isolation` must produce a clean, typed, <400 KiB wheel and clean archives."""
     proc = subprocess.run(
         [sys.executable, "-m", "build", "--no-isolation", "--outdir", str(tmp_path)],
         cwd=str(REPO_ROOT),
@@ -317,11 +317,11 @@ def test_build_wheel_and_sdist_hygiene(tmp_path: Path) -> None:
 
     wheel = wheels[0]
     sdist = sdists[0]
-    assert wheel.name == "rag_composer-0.1.0-py3-none-any.whl"
-    assert sdist.name == "rag_composer-0.1.0.tar.gz"
+    assert wheel.name == "rag_composer-0.2.0-py3-none-any.whl"
+    assert sdist.name == "rag_composer-0.2.0.tar.gz"
 
     wheel_size = wheel.stat().st_size
-    assert wheel_size < 250 * 1024, f"Wheel size {wheel_size} bytes exceeds 250 KiB budget"
+    assert wheel_size < 400 * 1024, f"Wheel size {wheel_size} bytes exceeds 400 KiB budget"
 
     archive_hits: list[str] = []
     with zipfile.ZipFile(wheel) as zf:
