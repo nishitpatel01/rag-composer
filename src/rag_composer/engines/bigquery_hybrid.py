@@ -307,6 +307,10 @@ FROM fused f
 JOIN `{fqn}` c
   ON c.chunk_id = f.chunk_id
 WHERE c.tier_profile = '{tier}'
+QUALIFY ROW_NUMBER() OVER (
+  PARTITION BY c.chunk_id
+  ORDER BY f.rrf_score DESC, c.amendment_number DESC, c.effective_date DESC, LENGTH(c.content) DESC
+) = 1
 ORDER BY f.rrf_score DESC, f.chunk_id
 LIMIT {top_k};
 """

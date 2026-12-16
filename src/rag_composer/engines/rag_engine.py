@@ -828,7 +828,14 @@ class VertexRagEngine(BaseRAGEngine):
         emitter: StageEmitter,
     ) -> tuple[str, TokenUsage, str]:
         base_model = (self.config.grounded_base_model or self.config.default_model).strip()
-        location = spec.location or self.config.genai_location
+        spec_loc = (spec.location or "").strip()
+        cfg_loc = self.config.genai_location.strip()
+        if self.config.grounded_base_model.strip() or (
+            self._is_grounded_mode(spec) and (not spec_loc or spec_loc == "global")
+        ):
+            location = cfg_loc or spec_loc or "global"
+        else:
+            location = spec_loc or cfg_loc or "global"
         thinking = self.config.thinking_level.upper()
         corpus_path = self._corpus_path(corpus_id)
         redact_fn = lambda text: self._redact(text, corpus_id)  # noqa: E731

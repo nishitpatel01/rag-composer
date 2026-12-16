@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "rag-composer"
-version = "0.2.0"
+version = "0.2.1"
 description = "Composable, measured, enterprise-grade RAG primitives, guardrails, evaluation, and Google Cloud clients."
 readme = "README.md"
 license = { file = "LICENSE" }

@@ -20,6 +20,7 @@ _HYGIENE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("sa_private_key_id", re.compile(r'"private_key_id"\s*:\s*"')),
     ("sa_json_type", re.compile(r'"type"\s*:\s*"service_account"')),
     ("adc_credentials_file", re.compile(r"application_default_" + r"credentials\.json", re.IGNORECASE)),
+    ("gcp_oauth_access_token", re.compile(r"\bya29" + r"\.[A-Za-z0-9._-]{10,}")),
     ("local_usr_local_path", re.compile(r"/usr/local/[a-z]+/[a-z]+/")),
     ("local_home_path", re.compile(r"(?:^|[\s'\"(=])/home/[A-Za-z0-9._-]+/")),
     ("local_users_path", re.compile(r"(?:^|[\s'\"(=])/Users/[A-Za-z0-9._-]+/")),
@@ -109,7 +110,7 @@ def test_fresh_subprocess_import_is_lazy_fast_and_zero_third_party() -> None:
         timeout=30,
     )
     payload = json.loads(proc.stdout.strip())
-    assert payload["version"] == "0.2.0"
+    assert payload["version"] == "0.2.1"
     assert payload["elapsed_ms"] < 150.0, f"Cold import too slow: {payload['elapsed_ms']:.2f} ms"
 
     loaded_forbidden = [
@@ -317,8 +318,8 @@ def test_build_wheel_and_sdist_hygiene(tmp_path: Path) -> None:
 
     wheel = wheels[0]
     sdist = sdists[0]
-    assert wheel.name == "rag_composer-0.2.0-py3-none-any.whl"
-    assert sdist.name == "rag_composer-0.2.0.tar.gz"
+    assert wheel.name == "rag_composer-0.2.1-py3-none-any.whl"
+    assert sdist.name == "rag_composer-0.2.1.tar.gz"
 
     wheel_size = wheel.stat().st_size
     assert wheel_size < 400 * 1024, f"Wheel size {wheel_size} bytes exceeds 400 KiB budget"

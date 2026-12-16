@@ -822,7 +822,7 @@ async def test_alloydb_engine_e2e_conn_factory_and_acl_refusal() -> None:
     # conn_factory returning autocommit=True fails closed.
     bad_conn = _FakeConn([], autocommit=True)
     eng_bad = CloudSQLPgvectorEngine(conn_factory=lambda: bad_conn)
-    with pytest.raises(RuntimeError, match="autocommit=True"):
+    with pytest.raises(RuntimeError, match="autocommit=False"):
         eng_bad._execute_sql("SELECT 1", {}, filtered=False)
 
 

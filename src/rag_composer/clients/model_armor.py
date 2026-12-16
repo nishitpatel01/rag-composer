@@ -55,8 +55,7 @@ _PROJECT_NUMBER_RE = re.compile(r"projects/\d+")
 _VALID_MATCH_STATES: frozenset[str] = frozenset({"NO_MATCH_FOUND", "MATCH_FOUND"})
 
 
-class ModelArmorConfigurationError(RuntimeError):
-    """Raised when Model Armor template configuration is missing or invalid."""
+from rag_composer.core.config import ModelArmorConfigurationError
 
 
 class ModelArmorHTTPError(RuntimeError):

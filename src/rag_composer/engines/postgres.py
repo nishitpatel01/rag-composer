@@ -72,6 +72,7 @@ _EMBEDDING_PREVIEW_DIMS = 4
 _MAX_CONTEXT_CHUNK_CHARS = 2400
 _MAX_QUERY_CHARS = 4000
 _DEFAULT_PRICING = PriceRegistry()
+_MISSING = object()
 
 
 def _is_strict_int(value: Any) -> bool:
@@ -155,6 +156,7 @@ def _build_base_table_and_rls_ddl(
         f'CREATE INDEX IF NOT EXISTS "{acl_idx}" ON {quoted_tbl} USING GIN (allowed_groups);',
         f"CREATE INDEX IF NOT EXISTS \"{fts_idx}\" ON {quoted_tbl} USING GIN (to_tsvector('english', content));",
         f"ALTER TABLE {quoted_tbl} ENABLE ROW LEVEL SECURITY;",
+        f"ALTER TABLE {quoted_tbl} FORCE ROW LEVEL SECURITY;",
         f'DROP POLICY IF EXISTS "{rls_policy}" ON {quoted_tbl};',
         f"""CREATE POLICY "{rls_policy}" ON {quoted_tbl} FOR SELECT
 USING (
@@ -1242,9 +1244,9 @@ class _BasePostgresRAGEngine(BaseRAGEngine, Generic[_CfgT]):
                     close_conn = True
                 try:
                     with self._conn_lock:
-                        if getattr(conn, "autocommit", None) is True:
+                        if getattr(conn, "autocommit", _MISSING) is not False:
                             raise RuntimeError(
-                                "autocommit=True connection is forbidden; SET LOCAL / set_config(..., true) "
+                                "conn_factory connection must have autocommit=False; SET LOCAL / set_config(..., true) "
                                 "requires an explicit transaction"
                             )
                         tx_fn = getattr(conn, "transaction", None)

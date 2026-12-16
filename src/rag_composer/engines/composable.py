@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from typing import Any, Awaitable, Callable, Literal, Mapping, Protocol, Sequence, runtime_checkable
 
 from rag_composer.core.acl import ARCHITECTURE_ACL_CAPABILITIES, AclEnforcementUnsupportedError, ArchitectureAclCapability, CallerAccessContext, acl_refusal_answer, acl_stage_metadata
-from rag_composer.core.config import DEFAULT_GEMINI_MODEL, GcpConfig, ModelArmorConfig, RankingConfig
+from rag_composer.core.config import DEFAULT_GEMINI_MODEL, GcpConfig, ModelArmorConfig, ModelArmorConfigurationError, RankingConfig
 from rag_composer.core.models import VALID_LAYOUT_SOURCES, DocumentChunk, EngineFlags, EngineResult, TokenUsage
 from rag_composer.core.pipeline_spec import MAX_CANDIDATE_K_BY_PROFILE, TOP_K_RANGE, PipelineSpec, active_query_stages, validate_pipeline_spec
 from rag_composer.core.pricing import PriceRegistry, cost_from_usage, model_armor_cost_usd, model_armor_pricing_summary, price_for_model, rank_billed_counts, rank_cost_usd
@@ -282,7 +282,12 @@ def _invoke_orderer(orderer: Callable[..., Any], chunks: Sequence[DocumentChunk]
 def _to_verdict(outcome: Any) -> GuardrailVerdict:
     if isinstance(outcome, GuardrailVerdict):
         return outcome
-    return GuardrailVerdict(matched=bool(outcome.matched), match_state=str(outcome.match_state), matched_filters=tuple(outcome.matched_filters), tokens_screened=int(outcome.tokens_screened), duration_ms=int(outcome.duration_ms), details={"invocation_result": str(getattr(outcome, "invocation_result", "SUCCESS"))})
+    summary_fn = getattr(outcome, "summary_dict", None)
+    details = dict(summary_fn()) if callable(summary_fn) else {}
+    details.setdefault("invocation_result", str(getattr(outcome, "invocation_result", "SUCCESS")))
+    for key in ("match_state", "matched", "matched_filters", "tokens_screened", "latency_ms"):
+        details.pop(key, None)
+    return GuardrailVerdict(matched=bool(outcome.matched), match_state=str(outcome.match_state), matched_filters=tuple(outcome.matched_filters), tokens_screened=int(outcome.tokens_screened), duration_ms=int(outcome.duration_ms), details=details)
 
 
 def _sum_verdict_costs(verdicts: Sequence[GuardrailVerdict]) -> float | None:
@@ -336,9 +341,9 @@ class ModelArmorGuardrail:
 
     def ensure_configured(self) -> None:
         if self._client is None and not self._template_id:
-            raise ValueError("Model Armor template_id is required when guardrails are enabled")
+            raise ModelArmorConfigurationError("Model Armor template_id is required when guardrails are enabled")
         if self._client is None and not self._project_id and "registry" not in self._client_kwargs:
-            raise ValueError("Model Armor project_id (or client/registry) is required when guardrails are enabled")
+            raise ModelArmorConfigurationError("Model Armor project_id (or client/registry) is required when guardrails are enabled")
 
     def _resolve_client(self) -> Any:
         if self._client is None:
@@ -472,6 +477,7 @@ class ComposableEngineConfig:
     default_top_k: int = DEFAULT_TOP_K
     pricing: PriceRegistry | None = None
     synthesis_instruction: str | None = None
+    authority_synthesis_instruction: str | None = None
     block_on_guardrail_match: bool = True
     drop_flagged_chunks: bool = False
     guardrail_mode: GuardrailScope | None = None
@@ -495,6 +501,8 @@ class ComposableEngineConfig:
             raise ValueError(f"default_top_k must be an integer in [{TOP_K_RANGE[0]}, {TOP_K_RANGE[1]}]")
         if self.synthesis_instruction is not None and (not isinstance(self.synthesis_instruction, str) or not self.synthesis_instruction.strip()):
             raise ValueError("synthesis_instruction must be a non-empty string or None")
+        if self.authority_synthesis_instruction is not None and (not isinstance(self.authority_synthesis_instruction, str) or not self.authority_synthesis_instruction.strip()):
+            raise ValueError("authority_synthesis_instruction must be a non-empty string or None")
         if self.guardrail_mode is not None and self.guardrail_mode not in GUARDRAIL_SCOPES:
             raise ValueError(f"guardrail_mode must be one of {list(GUARDRAIL_SCOPES)} or None")
         if not _is_int(self.max_context_chunk_chars) or self.max_context_chunk_chars < 1:
@@ -768,7 +776,7 @@ class ComposableRAGEngine(BaseRAGEngine):
         synthesizer, order_name = self._synthesizer, self.spec.slots.context_order
         if order_name == "authority_amendment_first":
             block, headers, mix = format_authority_context_block(chunks, max_chunk_chars=self.config.max_context_chunk_chars)
-            instruction, extra = self.config.synthesis_instruction or AUTHORITY_SYNTHESIS_INSTRUCTION, {"context_order": order_name, "authority_headers": headers, "element_mix": mix}
+            instruction, extra = self.config.authority_synthesis_instruction or AUTHORITY_SYNTHESIS_INSTRUCTION, {"context_order": order_name, "authority_headers": headers, "element_mix": mix}
         else:
             block, instruction, extra = format_context_block(chunks, max_chunk_chars=self.config.max_context_chunk_chars), self.config.synthesis_instruction, {"context_order": order_name}
         inner_client = getattr(synthesizer, "_client", None)
@@ -797,6 +805,41 @@ class ComposableRAGEngine(BaseRAGEngine):
         await self._skip_if_declared(emitter, "guardrail_out", "Deterministic ACL refusal (no synthesized LLM output)")
         return self._halted_result(refusal, emb_tokens=emb_tokens, extra_cost=base_cost, reranked=False, layout=layout, start=start, emitter=emitter)
 
+    def _agentic_runner_halted(self, raw: EngineResult, emitter: StageEmitter) -> tuple[bool, bool]:
+        """Return ``(blocked_by_guardrail, guardrail_out_recorded)`` from result and emitter stage logs."""
+        records = (*raw.stage_log, *self.stage_log_of(emitter))
+        blocked = any(
+            r.stage in ("agent_turn", "guardrail_in")
+            and isinstance(r.payload, Mapping)
+            and r.payload.get("blocked") is True
+            for r in records
+        )
+        guardrail_out_done = any(r.stage == "guardrail_out" and r.status in ("completed", "skipped") for r in records)
+        return blocked, guardrail_out_done
+
+    async def _screen_agentic_chunks(self, chunks: list[DocumentChunk], emitter: StageEmitter) -> tuple[bool, str, list[DocumentChunk], float]:
+        if self.guardrail_mode != "full" or not chunks:
+            return False, "", list(chunks), 0.0
+        backend = self._get_guardrail()
+        targets = list(chunks)
+        req = {"service": backend.service, "location": backend.location, "method": "sanitizeUserPrompt", "guardrail_mode": self.guardrail_mode, "chunks_to_screen": len(targets), "max_concurrency": self.config.max_guardrail_concurrency}
+        async with self.stage(emitter, "guardrail_in", label="Retrieved context guardrail (agentic)", service=backend.service, request=req) as ctx:
+            stop_on_match, fn = not self.config.drop_flagged_chunks, getattr(backend, "screen_chunks", None)
+            if callable(fn):
+                report = await _call_maybe_async(fn, targets, max_concurrency=self.config.max_guardrail_concurrency, stop_on_match=stop_on_match)
+            else:
+                async def _one(c: DocumentChunk) -> GuardrailVerdict:
+                    return _to_verdict(await _call_maybe_async(backend.screen_prompt, c.content[:_MAX_SANITIZE_TEXT_CHARS]))
+                report = await _screen_chunks_in_waves(targets, _one, max_concurrency=self.config.max_guardrail_concurrency, stop_on_match=stop_on_match)
+            cost = report.cost_usd if report.cost_usd is not None else model_armor_cost_usd(report.tokens_screened)
+            if report.blocked:
+                halted, msg, kept, payload = _resolve_chunk_report(backend.service, targets, GuardrailVerdict(False), report, report.tokens_screened, cost, report.duration_ms, report.chunks_screened, drop_flagged=self.config.drop_flagged_chunks, block_on_match=self.config.block_on_guardrail_match)
+                payload.pop("prompt_verdict", None)
+                ctx.payload = payload
+                return halted, msg, kept, cost
+            ctx.payload = _guardrail_payload(backend.service, report.tokens_screened, cost, report.duration_ms, report.chunks_screened, match_state="NO_MATCH_FOUND", blocked=False, matched_filters=[], chunks_screened=report.chunks_screened)
+            return False, "", targets, cost
+
     async def _run_agentic(self, cleaned: str, *, question_id: str | None, solicitation_filter: str | None, caller_access: CallerAccessContext | None, start: float, emitter: StageEmitter) -> EngineResult:
         if self._agentic_runner is None:
             raise ValueError(f"reasoning_mode '{self.spec.slots.reasoning_mode}' requires an agentic_runner hook")
@@ -809,8 +852,23 @@ class ComposableRAGEngine(BaseRAGEngine):
             return self._halted_result(blocked_answer, emb_tokens=0, extra_cost=transform_cost + in_cost, reranked=False, layout="", start=start, emitter=emitter)
         raw = await _call_maybe_async(self._agentic_runner, cleaned, spec=self.spec, question_id=question_id, solicitation_filter=solicitation_filter, caller_access=caller_access, emitter=emitter, engine=self, prepared_query=prepared)
         _req_type("AgenticRunnerFn return value", raw, EngineResult)
-        blocked_out, final_answer, out_cost = await self._screen_model_output(raw.answer, cleaned, emitter)
-        return EngineResult(engine_id=self.engine_id, engine_label=self.engine_label, answer=final_answer, citations=[] if blocked_out else list(raw.citations), retrieved_chunks=[] if blocked_out else list(raw.retrieved_chunks), agent_steps=list(raw.agent_steps), latency_ms=max(raw.latency_ms, 1, int((time.perf_counter() - start) * 1000)), cost_usd=round(raw.cost_usd + transform_cost + in_cost + out_cost, 8), stage_log=self.stage_log_of(emitter), usage=raw.usage, flags=replace(raw.flags, adk_runner_used=True))
+        runner_blocked, guardrail_out_done = self._agentic_runner_halted(raw, emitter)
+        if runner_blocked:
+            if not guardrail_out_done:
+                await self._skip_if_declared(emitter, "guardrail_out", "Output guardrail skipped due to agentic guardrail block")
+            return EngineResult(engine_id=self.engine_id, engine_label=self.engine_label, answer=raw.answer, citations=[], retrieved_chunks=[], agent_steps=list(raw.agent_steps), latency_ms=max(raw.latency_ms, 1, int((time.perf_counter() - start) * 1000)), cost_usd=round(raw.cost_usd + transform_cost + in_cost, 8), stage_log=self.stage_log_of(emitter), usage=raw.usage, flags=replace(raw.flags, adk_runner_used=True))
+        blocked_chunks, blocked_chunk_answer, safe_chunks, chunk_cost = await self._screen_agentic_chunks(list(raw.retrieved_chunks), emitter)
+        if blocked_chunks:
+            if not guardrail_out_done:
+                await self._skip_if_declared(emitter, "guardrail_out", "Output guardrail skipped due to retrieved-chunk guardrail block")
+            return EngineResult(engine_id=self.engine_id, engine_label=self.engine_label, answer=blocked_chunk_answer, citations=[], retrieved_chunks=[], agent_steps=list(raw.agent_steps), latency_ms=max(raw.latency_ms, 1, int((time.perf_counter() - start) * 1000)), cost_usd=round(raw.cost_usd + transform_cost + in_cost + chunk_cost, 8), stage_log=self.stage_log_of(emitter), usage=raw.usage, flags=replace(raw.flags, adk_runner_used=True))
+        safe_ids = {c.chunk_id for c in safe_chunks}
+        kept_citations = [c for c in raw.citations if c.chunk_id in safe_ids] if len(safe_chunks) < len(raw.retrieved_chunks) else list(raw.citations)
+        if guardrail_out_done:
+            blocked_out, final_answer, out_cost = False, raw.answer, 0.0
+        else:
+            blocked_out, final_answer, out_cost = await self._screen_model_output(raw.answer, cleaned, emitter)
+        return EngineResult(engine_id=self.engine_id, engine_label=self.engine_label, answer=final_answer, citations=[] if blocked_out else kept_citations, retrieved_chunks=[] if blocked_out else safe_chunks, agent_steps=list(raw.agent_steps), latency_ms=max(raw.latency_ms, 1, int((time.perf_counter() - start) * 1000)), cost_usd=round(raw.cost_usd + transform_cost + in_cost + chunk_cost + out_cost, 8), stage_log=self.stage_log_of(emitter), usage=raw.usage, flags=replace(raw.flags, adk_runner_used=True))
 
     async def run_query(self, query: str, *, question_id: str | None = None, solicitation_filter: str | None = None, emitter: StageEmitter | None = None, caller_access: CallerAccessContext | None = None, top_k: int | None = None) -> EngineResult:
         """Execute ``self.spec`` end-to-end across all configured stages with structured telemetry."""

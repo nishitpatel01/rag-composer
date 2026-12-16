@@ -25,7 +25,7 @@ from rag_composer.core.acl import (
     CallerAccessContext,
     acl_refusal_answer,
 )
-from rag_composer.core.config import GcpConfig, ModelArmorConfig, RankingConfig
+from rag_composer.core.config import GcpConfig, ModelArmorConfig, ModelArmorConfigurationError, RankingConfig
 from rag_composer.core.models import (
     AgentStep,
     BoundingBox,
@@ -576,7 +576,7 @@ async def test_guardrail_modes_off_input_output_both_full_and_audit() -> None:
         return RetrievalResult(chunks=[])
 
     em_cfg = _emitter()
-    with pytest.raises(ValueError, match="template_id"):
+    with pytest.raises(ModelArmorConfigurationError, match="template_id"):
         await ComposableRAGEngine(_spec(guardrail="model_armor"), retrievers={"naive": tracking_ret}, synthesizer=synth).run_query("hi", emitter=em_cfg)
     assert ret_called is False and any(r.stage == "guardrail_in" and r.status == "failed" for r in em_cfg.records)
 
@@ -831,7 +831,7 @@ async def test_agentic_reasoning_hook_guardrails_and_acl() -> None:
     res = await eng.run_query("solve", emitter=_emitter())
     assert seen["query"] == "solve" and seen["prepared"] == "solve!" and seen["engine"] is eng
     assert res.answer == "Agent answer" and res.flags.adk_runner_used is True and len(res.agent_steps) == 1
-    assert res.cost_usd == round(0.05 + 0.001 + model_armor_cost_usd(100) + model_armor_cost_usd(50), 8)
+    assert res.cost_usd == round(0.05 + 0.001 + model_armor_cost_usd(100) + model_armor_cost_usd(100) + model_armor_cost_usd(50), 8)
 
     # Prompt block skips agent hook
     called_runner = False
@@ -934,7 +934,7 @@ async def test_async_synthesizer_layout_sources_and_validation() -> None:
         model_armor=ModelArmorConfig(template_id="example-template", location="us-central1"),
         ranking=RankingConfig(model="semantic-ranker-default@latest"),
     )
-    with pytest.raises(ValueError, match="project_id"):
+    with pytest.raises(ModelArmorConfigurationError, match="project_id"):
         ModelArmorGuardrail(template_id="example-template").ensure_configured()
 
     eng_ma = ComposableRAGEngine(

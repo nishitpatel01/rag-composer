@@ -421,8 +421,38 @@ def _ensure_chunks(raw: Any, source: str) -> list[DocumentChunk]:
     return out
 
 
+def _unwrap_partial(fn: Any) -> Any:
+    target = fn
+    while isinstance(target, functools.partial):
+        target = target.func
+    return target
+
+
+def _is_async_callable(fn: Callable[..., Any]) -> bool:
+    if inspect.iscoroutinefunction(fn):
+        return True
+    target = _unwrap_partial(fn)
+    return inspect.iscoroutinefunction(target) or (
+        not inspect.isroutine(target)
+        and not inspect.isclass(target)
+        and inspect.iscoroutinefunction(getattr(target, "__call__", None))
+    )
+
+
+def _is_async_gen_callable(fn: Callable[..., Any]) -> bool:
+    return inspect.isasyncgenfunction(fn) or inspect.isasyncgenfunction(_unwrap_partial(fn))
+
+
 async def _maybe_await(value: Any) -> Any:
     return await value if inspect.isawaitable(value) else value
+
+
+async def _call_maybe_async(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+    """Invoke ``fn`` directly if async, else offload sync calls via ``asyncio.to_thread``."""
+    if _is_async_callable(fn):
+        return await fn(*args, **kwargs)
+    res = await asyncio.to_thread(fn, *args, **kwargs)
+    return await res if inspect.isawaitable(res) else res
 
 
 async def _invoke_tool(
@@ -592,7 +622,7 @@ def _wrap_custom_tool(
                     invoke_pos.append(all_values[pname])
                 else:
                     invoke_kw[pname] = all_values[pname]
-            raw = await _maybe_await(handler(*invoke_pos, **invoke_kw))
+            raw = await _call_maybe_async(handler, *invoke_pos, **invoke_kw)
             if isinstance(raw, ToolOutput):
                 return raw
             if isinstance(raw, dict):
@@ -699,7 +729,7 @@ def _build_builtin_map(
                     call_kw["top_k"] = top_k
 
                 clean_query = query.strip()
-                raw = await _maybe_await(pinned_search_fn(clean_query, **call_kw))
+                raw = await _call_maybe_async(pinned_search_fn, clean_query, **call_kw)
 
                 emb_tokens = 0
                 rank_counts = 0
@@ -796,7 +826,7 @@ def _build_builtin_map(
                 elif _accepts_kwarg(pinned_amendment_fn, "caller_access"):
                     call_kw["caller_access"] = None
 
-                raw = await _maybe_await(pinned_amendment_fn(effective_scope, clean_sec, **call_kw))
+                raw = await _call_maybe_async(pinned_amendment_fn, effective_scope, clean_sec, **call_kw)
                 if isinstance(raw, (list, tuple)) and all(isinstance(item, DocumentChunk) for item in raw):
                     chunks = list(raw)
                     ids = deps.record_seen_chunks(chunks)
@@ -1613,8 +1643,13 @@ class AgentRuntime:
         sig = inspect.signature(self.run_fn)
         has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
         call_kw = candidates if has_var_kw else {k: v for k, v in candidates.items() if k in sig.parameters}
-        maybe = self.run_fn(**call_kw)
-        raw = await asyncio.wait_for(maybe, timeout=timeout) if inspect.isawaitable(maybe) else maybe
+        if _is_async_callable(self.run_fn):
+            raw = await asyncio.wait_for(self.run_fn(**call_kw), timeout=timeout)
+        elif _is_async_gen_callable(self.run_fn):
+            raw = self.run_fn(**call_kw)
+        else:
+            maybe = await asyncio.wait_for(asyncio.to_thread(self.run_fn, **call_kw), timeout=timeout)
+            raw = await asyncio.wait_for(maybe, timeout=timeout) if inspect.isawaitable(maybe) else maybe
         if isinstance(raw, AgentOutcome):
             outcome = raw
         elif isinstance(raw, Mapping):

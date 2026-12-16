@@ -98,7 +98,7 @@ jobs:
           t0 = time.perf_counter()
           import rag_composer
           elapsed_ms = (time.perf_counter() - t0) * 1000.0
-          assert rag_composer.__version__ == "0.2.0"
+          assert rag_composer.__version__ == "0.2.1"
           loaded_forbidden = [
               m for m in sys.modules
               if any(m == pkg or m.startswith(f"{pkg}.") for pkg in ("httpx", "google", "requests", "anyio", "pydantic", "psycopg", "fitz"))
@@ -169,6 +169,7 @@ jobs:
               ("sa_private_key_id", re.compile(r'"private_key_id"\s*:\s*"')),
               ("sa_json_type", re.compile(r'"type"\s*:\s*"service_account"')),
               ("adc_credentials_file", re.compile(r"application_default_" + r"credentials\.json", re.IGNORECASE)),
+              ("gcp_oauth_access_token", re.compile(r"\bya29" + r"\.[A-Za-z0-9._-]{10,}")),
               ("local_usr_local_path", re.compile(r"/usr/local/[a-z]+/[a-z]+/")),
               ("local_home_path", re.compile(r"(?:^|[\s'\"(=])/home/[A-Za-z0-9._-]+/")),
               ("local_users_path", re.compile(r"(?:^|[\s'\"(=])/Users/[A-Za-z0-9._-]+/")),

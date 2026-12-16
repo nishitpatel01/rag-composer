@@ -783,9 +783,13 @@ class VertexAISearchEngine(BaseRAGEngine):
             return cached
 
     def _resolve_target(self, *, upload_scope: bool) -> tuple[VertexSearchConfig, str, str]:
-        cfg = self.config.uploads if (upload_scope and self.config.uploads is not None) else self.config.search
+        if upload_scope:
+            if self.config.uploads is None:
+                raise RuntimeError("VertexAISearchEngine requires uploads config when upload_scope=True")
+            cfg, target = self.config.uploads, "uploads"
+        else:
+            cfg, target = self.config.search, "search"
         if not cfg.engine_id or not cfg.data_store_id:
-            target = "uploads" if (upload_scope and self.config.uploads is not None) else "search"
             raise RuntimeError(
                 f"VertexAISearchEngine requires non-empty {target}.data_store_id and {target}.engine_id"
             )

@@ -134,6 +134,10 @@ class ModelArmorConfig(_SerializableMixin):
         return match.group(1) if match else self.template_id
 
 
+class ModelArmorConfigurationError(RuntimeError):
+    """Raised when Model Armor template configuration is missing or invalid."""
+
+
 @dataclass(frozen=True)
 class RankingConfig(_SerializableMixin):
     """Discovery Engine Ranking API semantic reranker settings."""
@@ -335,6 +339,7 @@ __all__ = [
     "JUDGE_PROVIDERS",
     "JudgeConfig",
     "ModelArmorConfig",
+    "ModelArmorConfigurationError",
     "RagEngineConfig",
     "RankingConfig",
     "VALID_THINKING_LEVELS",
